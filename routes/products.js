@@ -24,7 +24,7 @@ router.get('/', async (req, res) => {
       query.isActive = isActive === 'true';
     }
 
-    const products = await Product.find(query).sort({ createdAt: -1 });
+    const products = await Product.find(query).sort({ sortOrder: 1, createdAt: -1 });
     res.json(products);
   } catch (error) {
     res.status(500).json({ error: error.message });
@@ -131,6 +131,31 @@ router.delete('/:id', async (req, res) => {
       return res.status(404).json({ error: 'Product not found' });
     }
     res.json({ message: 'Product deleted successfully' });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// Update product sort order (bulk update)
+router.put('/sort/update', async (req, res) => {
+  try {
+    const { productIds } = req.body; // Array of product IDs in the desired order
+    
+    if (!Array.isArray(productIds)) {
+      return res.status(400).json({ error: 'productIds must be an array' });
+    }
+
+    // Update sortOrder for each product based on its position in the array
+    const updatePromises = productIds.map((productId, index) => {
+      return Product.findByIdAndUpdate(
+        productId,
+        { $set: { sortOrder: index } },
+        { new: true }
+      );
+    });
+
+    await Promise.all(updatePromises);
+    res.json({ message: 'Product sort order updated successfully' });
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
