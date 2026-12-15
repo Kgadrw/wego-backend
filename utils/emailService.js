@@ -6,26 +6,33 @@ import { dirname, join } from 'path';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 
-// Load .env file from server directory
+// Load .env file from server directory (for local development)
+// On deployed servers, environment variables should be set in the platform's settings
 dotenv.config({ path: join(__dirname, '..', '.env') });
+// Also try loading from root directory (some deployment setups)
+dotenv.config();
 
 // Create transporter with timeout settings
 const transporter = nodemailer.createTransport({
   host: process.env.SMTP_HOST || 'smtp.gmail.com',
   port: parseInt(process.env.SMTP_PORT || '587'),
-  secure: false, // true for 465, false for other ports
+  secure: process.env.SMTP_PORT === '465', // true for 465, false for other ports
   auth: {
     user: process.env.SMTP_USER,
     pass: process.env.SMTP_PASS,
   },
-  connectionTimeout: 5000, // 5 seconds timeout for connection
-  greetingTimeout: 5000, // 5 seconds timeout for greeting
-  socketTimeout: 5000, // 5 seconds timeout for socket
+  connectionTimeout: 30000, // 30 seconds timeout for connection (increased for deployed servers)
+  greetingTimeout: 30000, // 30 seconds timeout for greeting
+  socketTimeout: 30000, // 30 seconds timeout for socket
   // Don't require TLS for connection
   requireTLS: false,
   tls: {
     rejectUnauthorized: false,
   },
+  // Pool connections for better performance
+  pool: true,
+  maxConnections: 1,
+  maxMessages: 3,
 });
 
 // Verify transporter connection with timeout
@@ -33,27 +40,45 @@ export const verifyEmailConnection = async () => {
   // Only verify if SMTP credentials are provided
   if (!process.env.SMTP_USER || !process.env.SMTP_PASS) {
     console.warn('⚠️ SMTP credentials not configured. Email service will not be available.');
+    console.warn('💡 To enable emails, set the following environment variables:');
+    console.warn('   - SMTP_HOST (e.g., smtp.gmail.com)');
+    console.warn('   - SMTP_PORT (e.g., 587)');
+    console.warn('   - SMTP_USER (your email address)');
+    console.warn('   - SMTP_PASS (your email password or app password)');
     return false;
   }
 
   try {
-    // Add timeout to verification (5 seconds)
+    // Add timeout to verification (30 seconds for deployed servers)
     const verifyPromise = transporter.verify();
     const timeoutPromise = new Promise((_, reject) => {
-      setTimeout(() => reject(new Error('Email verification timeout')), 5000);
+      setTimeout(() => reject(new Error('Email verification timeout')), 30000);
     });
 
     await Promise.race([verifyPromise, timeoutPromise]);
     console.log('✅ Email server is ready to take our messages');
+    console.log(`   Using SMTP: ${process.env.SMTP_HOST}:${process.env.SMTP_PORT}`);
     return true;
   } catch (error) {
-    // Don't log full error stack for timeout - just a warning
+    // Log detailed error information for debugging
     if (error.message === 'Email verification timeout' || error.code === 'ETIMEDOUT') {
       console.warn('⚠️ Email server connection timeout. Email service may not be available.');
       console.warn('💡 This is non-critical - the server will continue running.');
+      console.warn('💡 Check your SMTP settings and network connectivity.');
+    } else if (error.code === 'EAUTH') {
+      console.error('❌ Email authentication failed. Please check:');
+      console.error('   1. SMTP_USER and SMTP_PASS are correct');
+      console.error('   2. For Gmail: Use an App Password, not your regular password');
+      console.error('   3. 2-Step Verification must be enabled for Gmail App Passwords');
+    } else if (error.code === 'ECONNREFUSED') {
+      console.error('❌ Email server connection refused. Please check:');
+      console.error('   1. SMTP_HOST is correct');
+      console.error('   2. SMTP_PORT is correct');
+      console.error('   3. Firewall/network allows connections to this port');
     } else {
-      console.warn('⚠️ Email server connection error:', error.message);
-      console.warn('💡 Email service may not be available until SMTP is properly configured.');
+      console.error('❌ Email server connection error:', error.message);
+      console.error('   Error code:', error.code);
+      console.error('💡 Email service may not be available until SMTP is properly configured.');
     }
     return false;
   }
@@ -185,11 +210,11 @@ export const sendInvoiceEmail = async (order, pdfBuffer) => {
                                 <img src="https://cdn.simpleicons.org/facebook/1877F2" alt="Facebook" width="40" height="40" style="border-radius: 50%; display: block; border: 0;" />
                               </a>
                               <!-- X (Twitter) Icon -->
-                              <a href="https://x.com/wegoconnect" target="_blank" style="display: inline-block; margin: 0 8px; text-decoration: none;">
+                              <a href="https://x.com/wegocoonect" target="_blank" style="display: inline-block; margin: 0 8px; text-decoration: none;">
                                 <img src="https://cdn.simpleicons.org/x/000000" alt="X" width="40" height="40" style="border-radius: 50%; display: block; border: 0; background-color: #000000;" />
                               </a>
                               <!-- Instagram Icon -->
-                              <a href="https://instagram.com/wegoconnect" target="_blank" style="display: inline-block; margin: 0 8px; text-decoration: none;">
+                              <a href="https://instagram.com/wego_connect" target="_blank" style="display: inline-block; margin: 0 8px; text-decoration: none;">
                                 <img src="https://cdn.simpleicons.org/instagram/E4405F" alt="Instagram" width="40" height="40" style="border-radius: 50%; display: block; border: 0;" />
                               </a>
                               <!-- TikTok Icon -->
@@ -240,8 +265,21 @@ export const sendInvoiceEmail = async (order, pdfBuffer) => {
     console.log('✅ Invoice email sent:', info.messageId);
     return { success: true, messageId: info.messageId };
   } catch (error) {
-    console.error('❌ Error sending invoice email:', error);
-    return { success: false, error: error.message };
+    console.error('❌ Error sending invoice email:', error.message);
+    console.error('   Error code:', error.code);
+    console.error('   Error response:', error.response);
+    
+    // Provide helpful error messages
+    let errorMessage = error.message;
+    if (error.code === 'EAUTH') {
+      errorMessage = 'Email authentication failed. Please check SMTP credentials.';
+    } else if (error.code === 'ECONNREFUSED') {
+      errorMessage = 'Could not connect to email server. Please check SMTP_HOST and SMTP_PORT.';
+    } else if (error.code === 'ETIMEDOUT') {
+      errorMessage = 'Email server connection timeout. Please check your network connection.';
+    }
+    
+    return { success: false, error: errorMessage };
   }
 };
 

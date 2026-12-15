@@ -165,7 +165,7 @@ router.get('/:orderId/pdf', async (req, res) => {
     // Footer
     doc.fontSize(8).font('Helvetica');
     doc.text(
-      settings.footerText || 'Thank you for your business!',
+      settings.footerText || 'Thank you !',
       50,
       750,
       { align: 'center', width: 500 }

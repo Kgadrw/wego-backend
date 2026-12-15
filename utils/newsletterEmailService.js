@@ -6,25 +6,32 @@ import { dirname, join } from 'path';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 
-// Load .env file from server directory
+// Load .env file from server directory (for local development)
+// On deployed servers, environment variables should be set in the platform's settings
 dotenv.config({ path: join(__dirname, '..', '.env') });
+// Also try loading from root directory (some deployment setups)
+dotenv.config();
 
 // Create transporter with timeout settings
 const transporter = nodemailer.createTransport({
   host: process.env.SMTP_HOST || 'smtp.gmail.com',
   port: parseInt(process.env.SMTP_PORT || '587'),
-  secure: false,
+  secure: process.env.SMTP_PORT === '465', // true for 465, false for other ports
   auth: {
     user: process.env.SMTP_USER,
     pass: process.env.SMTP_PASS,
   },
-  connectionTimeout: 5000, // 5 seconds timeout for connection
-  greetingTimeout: 5000, // 5 seconds timeout for greeting
-  socketTimeout: 5000, // 5 seconds timeout for socket
+  connectionTimeout: 30000, // 30 seconds timeout for connection (increased for deployed servers)
+  greetingTimeout: 30000, // 30 seconds timeout for greeting
+  socketTimeout: 30000, // 30 seconds timeout for socket
   requireTLS: false,
   tls: {
     rejectUnauthorized: false,
   },
+  // Pool connections for better performance
+  pool: true,
+  maxConnections: 1,
+  maxMessages: 3,
 });
 
 // Format price for display
@@ -180,11 +187,11 @@ export const sendNewsletterEmail = async (email, { subject, content, products, s
                                 <img src="https://cdn.simpleicons.org/facebook/1877F2" alt="Facebook" width="40" height="40" style="border-radius: 50%; display: block; border: 0;" />
                               </a>
                               <!-- X (Twitter) Icon -->
-                              <a href="https://x.com/wegoconnect" target="_blank" style="display: inline-block; margin: 0 8px; text-decoration: none;">
+                              <a href="https://x.com/wegocoonect" target="_blank" style="display: inline-block; margin: 0 8px; text-decoration: none;">
                                 <img src="https://cdn.simpleicons.org/x/000000" alt="X" width="40" height="40" style="border-radius: 50%; display: block; border: 0; background-color: #000000;" />
                               </a>
                               <!-- Instagram Icon -->
-                              <a href="https://instagram.com/wegoconnect" target="_blank" style="display: inline-block; margin: 0 8px; text-decoration: none;">
+                              <a href="https://instagram.com/wego_connect" target="_blank" style="display: inline-block; margin: 0 8px; text-decoration: none;">
                                 <img src="https://cdn.simpleicons.org/instagram/E4405F" alt="Instagram" width="40" height="40" style="border-radius: 50%; display: block; border: 0;" />
                               </a>
                               <!-- TikTok Icon -->
@@ -227,8 +234,21 @@ export const sendNewsletterEmail = async (email, { subject, content, products, s
     console.log(`✅ Newsletter email sent to ${email}:`, info.messageId);
     return { success: true, messageId: info.messageId };
   } catch (error) {
-    console.error(`❌ Error sending newsletter email to ${email}:`, error);
-    throw error;
+    console.error(`❌ Error sending newsletter email to ${email}:`, error.message);
+    console.error('   Error code:', error.code);
+    console.error('   Error response:', error.response);
+    
+    // Provide helpful error messages
+    let errorMessage = error.message;
+    if (error.code === 'EAUTH') {
+      errorMessage = 'Email authentication failed. Please check SMTP credentials.';
+    } else if (error.code === 'ECONNREFUSED') {
+      errorMessage = 'Could not connect to email server. Please check SMTP_HOST and SMTP_PORT.';
+    } else if (error.code === 'ETIMEDOUT') {
+      errorMessage = 'Email server connection timeout. Please check your network connection.';
+    }
+    
+    return { success: false, error: errorMessage };
   }
 };
 
